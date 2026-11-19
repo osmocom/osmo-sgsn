@@ -300,11 +300,18 @@ struct sgsn_pdp_ctx *sgsn_create_pdp_ctx(struct sgsn_ggsn_ctx *ggsn,
 
 	/* optional include the IMEI(SV) */
 	if (mmctx->imei[0] != '\0') {
-		memset(&pdp->imeisv.v[0], 0, 8);
-		pdp->imeisv_given = 1;
-		gsm48_encode_bcd_number(&pdp->imeisv.v[0], 8, 0, mmctx->imei);
-		pdp->imeisv.l = 8;
-		memmove(&pdp->imeisv.v[0], &pdp->imeisv.v[1], 8);
+		/* the L octet plus 8 octets of IMEI(SV) digits */
+		uint8_t bcd_lv[9];
+
+		rc = gsm48_encode_bcd_number(bcd_lv, sizeof(bcd_lv), 0, mmctx->imei);
+		if (rc < 0) {
+			LOGPDPCTXP(LOGL_ERROR, pctx, "Cannot encode IMEI(SV) '%s'\n", mmctx->imei);
+		} else {
+			pdp->imeisv_given = 1;
+			pdp->imeisv.l = bcd_lv[0];
+			OSMO_ASSERT(pdp->imeisv.l + 1 <= sizeof(bcd_lv));
+			memcpy(&pdp->imeisv.v[0], &bcd_lv[1], pdp->imeisv.l);
+		}
 	}
 
 	/* change pdp state to 'requested' */
