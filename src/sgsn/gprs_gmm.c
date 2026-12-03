@@ -2547,6 +2547,10 @@ static int vlr_set_ciph_mode_cb(void *ref, bool umts_aka, bool retrieve_imeisv)
 
 	send_ck = sgsn->cfg.uea_encryption_mask > (1 << OSMO_UTRAN_UEA0);
 	sgsn_ranap_iu_tx_sec_mode_cmd(ctx->iu.ue_ctx, &ctx->auth_triplet.vec, send_ck, ctx->iu.new_key);
+	/* The keys have been taken into use: any subsequent Security Mode
+	 * Command without a new AKA (e.g. on Service Request) must indicate
+	 * KeyStatus "old", so that the RNC keeps the UE's START value. */
+	ctx->iu.new_key = 0;
 
 	return 0;
 #else
