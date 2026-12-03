@@ -1106,8 +1106,15 @@ static void vlr_subscr_gsup_insert_data(struct vlr_subscr *vsub,
 		memcpy(&pdp_data->pdp_address[1], &pdp_info->pdp_address[1], sizeof(pdp_data->pdp_address[1]));
 		osmo_apn_to_str(pdp_data->apn_str,
 				pdp_info->apn_enc, pdp_info->apn_enc_len);
-		memcpy(pdp_data->qos_subscribed, pdp_info->qos_enc, pdp_info->qos_enc_len);
-		pdp_data->qos_subscribed_len = pdp_info->qos_enc_len;
+		if (pdp_info->qos_enc_len > sizeof(pdp_data->qos_subscribed)) {
+			LOGVSUBP(LOGL_ERROR, vsub, "PDP info (context id = %zu): QoS profile too long (%zu > %zu), "
+				 "ignoring\n", ctx_id, pdp_info->qos_enc_len, sizeof(pdp_data->qos_subscribed));
+			pdp_data->qos_subscribed_len = 0;
+		} else {
+			if (pdp_info->qos_enc_len > 0)
+				memcpy(pdp_data->qos_subscribed, pdp_info->qos_enc, pdp_info->qos_enc_len);
+			pdp_data->qos_subscribed_len = pdp_info->qos_enc_len;
+		}
 	}
 }
 
