@@ -269,7 +269,9 @@ void gprs_gmm_service_accepted(struct sgsn_mm_ctx *ctx)
 		return;
 	}
 
-	osmo_fsm_inst_dispatch(ctx->iu.mm_state_fsm, E_PMM_PS_CONN_ESTABLISH, NULL);
+	/* PMM-IDLE -> PMM-CONNECTED (a Service Request may also be received in PMM-CONNECTED) */
+	if (ctx->iu.mm_state_fsm->state == ST_PMM_IDLE)
+		osmo_fsm_inst_dispatch(ctx->iu.mm_state_fsm, E_PMM_PS_CONN_ESTABLISH, NULL);
 
 	if (ctx->iu.service.type != GPRS_SERVICE_T_SIGNALLING)
 		sgsn_mm_ctx_iu_activate_rabs(ctx);
@@ -1953,6 +1955,21 @@ static int gsm48_rx_gmm_service_req(struct sgsn_mm_ctx *ctx, struct msgb *msg)
 	if (!ctx->vsub) {
 		reject_cause = GMM_CAUSE_NET_FAIL;
 		goto rejected;
+	}
+
+	/* If the Service Request was received on an Iu connection, which is already integrity protected (e.g. to
+	 * re-establish RABs in PMM-CONNECTED), there is no need to (and the RNC may refuse to) perform the Security
+	 * Mode procedure again.  Accept the Service Request right away.  The UE is in PMM-CONNECTED mode, so the
+	 * Service Accept must be sent explicitly, see 3GPP TS 24.008 § 4.7.13.3. */
+	if (ctx->iu.ue_ctx->integrity_active && ctx->gmm_fsm->state == ST_GMM_REGISTERED_NORMAL) {
+		LOGMMCTXP(LOGL_INFO, ctx, "Iu connection is already integrity protected, "
+			  "accepting Service Request without Security Mode procedure\n");
+		/* Terminate a pending proc_arq_fsm (if any), it is superseded by this request */
+		if (ctx->vsub->proc_arq_fsm)
+			osmo_fsm_inst_term(ctx->vsub->proc_arq_fsm, OSMO_FSM_TERM_REQUEST, NULL);
+		gsm48_tx_gmm_service_ack(ctx);
+		osmo_fsm_inst_dispatch(ctx->gmm_fsm, E_GMM_SERVICE_ACCEPT, NULL);
+		return 0;
 	}
 
 	vlr_proc_acc_req(ctx->gmm_fsm,
