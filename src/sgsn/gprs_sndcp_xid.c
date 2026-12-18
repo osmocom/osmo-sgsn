@@ -1113,7 +1113,8 @@ static enum gprs_sndcp_data_comp_algo lookup_algorithm_identifier_dcomp(int enti
 /* Helper function for decode_comp_field(), decodes
  * numeric pcomp/dcomp values */
 static int decode_comp_values(struct gprs_sndcp_comp_field *comp_field,
-			      const uint8_t *src, enum gprs_sndcp_xid_param_types compclass)
+			      const uint8_t *src, unsigned int src_len,
+			      enum gprs_sndcp_xid_param_types compclass)
 {
 	int src_counter = 0;
 	int i;
@@ -1161,6 +1162,8 @@ static int decode_comp_values(struct gprs_sndcp_comp_field *comp_field,
 		}
 
 		for (i = 0; i < comp_field->comp_len; i++) {
+			if (src_counter >= src_len)
+				return -EINVAL;
 			if (i & 1) {
 				comp_field->comp[i] = (*src) & 0x0F;
 				src++;
@@ -1170,6 +1173,8 @@ static int decode_comp_values(struct gprs_sndcp_comp_field *comp_field,
 		}
 
 		if (i & 1) {
+			if (src_counter >= src_len)
+				return -EINVAL;
 			src++;
 			src_counter++;
 		}
@@ -1297,6 +1302,8 @@ static int decode_comp_field(struct gprs_sndcp_comp_field *comp_field,
 
 	/* Decode algorithm number (if present) */
 	if (comp_field->p) {
+		if (src_counter + 1 > src_len)
+			return -EINVAL;
 		switch (compclass) {
 		case SNDCP_XID_PROTOCOL_COMPRESSION:
 			comp_field->algo.pcomp = (*src) & 0x1F;
@@ -1327,12 +1334,16 @@ static int decode_comp_field(struct gprs_sndcp_comp_field *comp_field,
 	}
 
 	/* Decode length field */
+	if (src_counter + 1 > src_len)
+		return -EINVAL;
 	len = *src;
 	src_counter++;
 	src++;
+	if (src_counter + len > src_len)
+		return -EINVAL;
 
 	/* Decode PCOMP/DCOMP values */
-	rc = decode_comp_values(comp_field, src, compclass);
+	rc = decode_comp_values(comp_field, src, len, compclass);
 	if (rc < 0)
 		return -EINVAL;
 	src_counter += rc;
