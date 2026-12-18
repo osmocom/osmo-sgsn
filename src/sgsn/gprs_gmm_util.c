@@ -254,6 +254,9 @@ int gprs_gmm_parse_ra_upd_req(const struct msgb *msg, struct gprs_gmm_ra_upd_req
 	len = *cur++;
 	if (msgb_l3len(msg) < (len + (cur - msgb_gmmh(msg))))
 		return GMM_CAUSE_PROTO_ERR_UNSPEC;
+	/* 24.008 Rel 17 specifies min 5, but SGSN will still work with 4 */
+	if (len < 4)
+		return GMM_CAUSE_INV_MAND_INFO;
 
 	rau_req->ms_radio_cap = cur;
 	rau_req->ms_radio_cap_len = len;
