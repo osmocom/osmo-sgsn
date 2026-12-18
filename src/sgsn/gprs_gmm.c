@@ -1650,7 +1650,7 @@ static int gsm48_rx_gmm_ra_upd_req(struct sgsn_mm_ctx *mmctx, struct msgb *msg,
 
 	/* MS Radio Capability */
 	mmctx->ms_radio_access_capa.len = OSMO_MIN(req.ms_radio_cap_len, sizeof(mmctx->ms_radio_access_capa.buf));
-	memcpy(&mmctx->ms_radio_access_capa.buf, req.ms_radio_cap, req.ms_radio_cap_len);
+	memcpy(&mmctx->ms_radio_access_capa.buf, req.ms_radio_cap, mmctx->ms_radio_access_capa.len);
 
 	/* MS Network Capability */
 	if (TLVP_PRES_LEN(&req.tlv, GSM48_IE_GMM_MS_NET_CAPA, 1)) {
