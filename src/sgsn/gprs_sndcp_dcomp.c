@@ -44,9 +44,11 @@
 
 /* A struct to capture the output data of compressor and decompressor */
 struct v42bis_output_buffer {
-	uint8_t *buf;
-	uint8_t *buf_pointer;
-	int len;
+	uint8_t *buf; /*output buffer */
+	size_t buf_size; /* allocated size in buf */
+	uint8_t *buf_pointer; /* buf + len */
+	int len; /* Amount of data written to buf */
+	int rc; /* return code, 0 success, negative otherwise. Must be set to 0 when initialized. */
 };
 
 /* Handler to capture the output data from the compressor */
@@ -54,6 +56,18 @@ void tx_v42bis_frame_handler(void *user_data, const uint8_t *pkt, int len)
 {
 	struct v42bis_output_buffer *output_buffer =
 	    (struct v42bis_output_buffer *)user_data;
+
+	if (output_buffer->rc != 0)
+		return;
+
+	if (output_buffer->len + len > output_buffer->buf_size) {
+		LOGP(DSNDCP, LOGL_NOTICE,
+		     "V.42bis frame handler: Not enough space in buffer (%d > %zu)\n",
+		     output_buffer->len + len, output_buffer->buf_size);
+		output_buffer->rc = -ENOSPC;
+		return;
+	}
+
 	memcpy(output_buffer->buf_pointer, pkt, len);
 	output_buffer->buf_pointer += len;
 	output_buffer->len += len;
@@ -65,6 +79,18 @@ void rx_v42bis_data_handler(void *user_data, const uint8_t *buf, int len)
 {
 	struct v42bis_output_buffer *output_buffer =
 	    (struct v42bis_output_buffer *)user_data;
+
+	if (output_buffer->rc != 0)
+		return;
+
+	if (output_buffer->len + len > output_buffer->buf_size) {
+		LOGP(DSNDCP, LOGL_NOTICE,
+		     "V.42bis data handler: Not enough space in buffer (%d > %zu)\n",
+		     output_buffer->len + len, output_buffer->buf_size);
+		output_buffer->rc = -ENOSPC;
+		return;
+	}
+
 	memcpy(output_buffer->buf_pointer, buf, len);
 	output_buffer->buf_pointer += len;
 	output_buffer->len += len;
@@ -157,46 +183,50 @@ static int v42bis_compress_unitdata(uint8_t *pcomp_index, uint8_t *data,
 	/* Note: This implementation may only be used to compress SN_UNITDATA
 	 * packets, since it resets the compression state for each NPDU. */
 
-	uint8_t *data_o;
+	uint8_t *data_o = NULL;
 	int rc;
-	int skip = 0;
 	struct v42bis_output_buffer compressed_data;
+	size_t data_o_size;
 
 	/* Don't bother with short packets */
 	if (len < MIN_COMPR_PAYLOAD)
-		skip = 1;
+		goto skip;
 
 	/* Skip if compression is not enabled for TX direction */
 	if (!comp->compress.v42bis_parm_p0)
-		skip = 1;
-
-	/* Skip compression */
-	if (skip) {
-		*pcomp_index = 0;
-		return len;
-	}
+		goto skip;
 
 	/* Reset V.42bis compression state */
 	v42bis_reset(comp);
 
 	/* Run compressor */
-	data_o = talloc_zero_size(comp, len * MAX_DATADECOMPR_FAC);
+	data_o_size = len * MAX_DATADECOMPR_FAC;
+	data_o = talloc_zero_size(comp, data_o_size);
 	compressed_data.buf = data_o;
+	compressed_data.buf_size = data_o_size;
 	compressed_data.buf_pointer = data_o;
 	compressed_data.len = 0;
+	compressed_data.rc = 0;
 	comp->compress.user_data = (&compressed_data);
 	rc = v42bis_compress(comp, data, len);
 	if (rc < 0) {
 		LOGP(DSNDCP, LOGL_ERROR,
 		     "Data compression failed, skipping...\n");
-		skip = 1;
+		/* Skip afterwards: */
+		compressed_data.rc = -EFAULT;
 	}
 	rc = v42bis_compress_flush(comp);
 	if (rc < 0) {
 		LOGP(DSNDCP, LOGL_ERROR,
 		     "Data compression failed, skipping...\n");
-		skip = 1;
+		goto skip;
 	}
+
+	/* Something failed at our output handler.
+	 * In this case, we just decide to send the packat as normal,
+	 * uncompressed payload => skip compresssion */
+	if (compressed_data.rc < 0)
+		goto skip;
 
 	/* The compressor might yield negative compression gain, in
 	 * this case, we just decide to send the packat as normal,
@@ -204,14 +234,7 @@ static int v42bis_compress_unitdata(uint8_t *pcomp_index, uint8_t *data,
 	if (compressed_data.len >= len) {
 		LOGP(DSNDCP, LOGL_ERROR,
 		     "Data compression ineffective, skipping...\n");
-		skip = 1;
-	}
-
-	/* Skip compression */
-	if (skip) {
-		*pcomp_index = 0;
-		talloc_free(data_o);
-		return len;
+		goto skip;
 	}
 
 	*pcomp_index = 1;
@@ -219,10 +242,16 @@ static int v42bis_compress_unitdata(uint8_t *pcomp_index, uint8_t *data,
 	talloc_free(data_o);
 
 	return compressed_data.len;
+
+skip:
+	/* Skip compression */
+	*pcomp_index = 0;
+	talloc_free(data_o);
+	return len;
 }
 
 /* Expand a packet using V.42bis data compression */
-static int v42bis_expand_unitdata(uint8_t *data, unsigned int len,
+static int v42bis_expand_unitdata(uint8_t *data, size_t data_size, unsigned int len,
 				  uint8_t pcomp_index, v42bis_state_t *comp)
 {
 	/* Note: This implementation may only be used to compress SN_UNITDATA
@@ -244,8 +273,10 @@ static int v42bis_expand_unitdata(uint8_t *data, unsigned int len,
 	data_i = talloc_zero_size(comp, len);
 	memcpy(data_i, data, len);
 	uncompressed_data.buf = data;
+	uncompressed_data.buf_size = data_size;
 	uncompressed_data.buf_pointer = data;
 	uncompressed_data.len = 0;
+	uncompressed_data.rc = 0;
 	comp->decompress.user_data = (&uncompressed_data);
 	rc = v42bis_decompress(comp, data_i, len);
 	talloc_free(data_i);
@@ -255,11 +286,15 @@ static int v42bis_expand_unitdata(uint8_t *data, unsigned int len,
 	if (rc < 0)
 		return -EINVAL;
 
+	/* Something failed at our output handler. */
+	if (uncompressed_data.rc < 0)
+		return -EINVAL;
+
 	return uncompressed_data.len;
 }
 
 /* Expand packet */
-int gprs_sndcp_dcomp_expand(uint8_t *data, unsigned int len, uint8_t pcomp,
+int gprs_sndcp_dcomp_expand(uint8_t *data, size_t data_size, unsigned int len, uint8_t pcomp,
 			    const struct llist_head *comp_entities)
 {
 	int rc;
@@ -299,7 +334,7 @@ int gprs_sndcp_dcomp_expand(uint8_t *data, unsigned int len, uint8_t pcomp,
 	pcomp_index = gprs_sndcp_comp_get_idx(comp_entity, pcomp);
 
 	/* Run decompression algo */
-	rc = v42bis_expand_unitdata(data, len, pcomp_index, comp_entity->state);
+	rc = v42bis_expand_unitdata(data, data_size, len, pcomp_index, comp_entity->state);
 
 	LOGP(DSNDCP, LOGL_DEBUG,
 	     "Data expansion done, old length=%d, new length=%d, entity=%p\n",

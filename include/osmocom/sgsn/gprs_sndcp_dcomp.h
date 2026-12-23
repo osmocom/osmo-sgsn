@@ -22,6 +22,7 @@
 #pragma once
 
 #include <stdint.h>
+#include <unistd.h>
 #include <osmocom/core/linuxlist.h>
 #include <osmocom/sgsn/gprs_sndcp_comp.h>
 
@@ -44,7 +45,7 @@ int gprs_sndcp_dcomp_init(const void *ctx, struct gprs_sndcp_comp *comp_entity,
 void gprs_sndcp_dcomp_term(struct gprs_sndcp_comp *comp_entity);
 
 /* Expand packet */
-int gprs_sndcp_dcomp_expand(uint8_t *data, unsigned int len, uint8_t pcomp,
+int gprs_sndcp_dcomp_expand(uint8_t *data, size_t data_size, unsigned int len, uint8_t pcomp,
 			    const struct llist_head *comp_entities);
 
 /* Compress packet */

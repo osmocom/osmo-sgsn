@@ -300,6 +300,7 @@ static uint8_t *decompress_segment(struct gprs_sndcp_entity *sne, void *ctx,
 {
 	int rc;
 	uint8_t *expnd = NULL;
+	size_t expnd_size = (compressed_data_len * MAX_DATADECOMPR_FAC) + MAX_HDRDECOMPR_INCR;
 	*decompressed_data_len = 0;
 
 #if DEBUG_IP_PACKETS == 1
@@ -308,12 +309,11 @@ static uint8_t *decompress_segment(struct gprs_sndcp_entity *sne, void *ctx,
 	DEBUGP(DSNDCP, "===================================================\n");
 #endif
 
-	expnd = talloc_zero_size(ctx, compressed_data_len * MAX_DATADECOMPR_FAC +
-					 MAX_HDRDECOMPR_INCR);
+	expnd = talloc_zero_size(ctx, expnd_size);
 	memcpy(expnd, compressed_data, compressed_data_len);
 
 	/* Apply data decompression */
-	rc = gprs_sndcp_dcomp_expand(expnd, compressed_data_len, sne->defrag.dcomp,
+	rc = gprs_sndcp_dcomp_expand(expnd, expnd_size, compressed_data_len, sne->defrag.dcomp,
 				     sne->defrag.data);
 	if (rc < 0) {
 		LOGP(DSNDCP, LOGL_ERROR,
